@@ -26,12 +26,12 @@ Modules.Spline.__index = Modules.Spline
 
 function Modules.Spline.new()
   local self = setmetatable({}, Modules.Spline)
-  self.points = {}                           -- Array of control points
-  self.point_count = 0                       -- Number of points
-  self.closed = false                        -- Open or closed spline
-  self.cached_bezier_curve = nil             -- Cached curve for optimization
-  self.cache_dirty = true                    -- Flag to rebuild cache
-  self.bounding_box = { min = {0,0}, max = {0,0} }  -- Precalculated bounds
+  self.points = {}
+  self.point_count = 0
+  self.closed = false
+  self.cached_bezier_curve = nil
+  self.cache_dirty = true
+  self.bounding_box = { min = {0,0}, max = {0,0} }
   return self
 end
 
@@ -44,11 +44,11 @@ function Modules.Spline:add_point(x, y, handle_x, handle_y, point_type)
     handle_in_y = handle_y or y,
     handle_out_x = handle_x or x,
     handle_out_y = handle_y or y,
-    type = point_type or "smooth",           -- "smooth", "corner", "bezier"
-    width = 1.0,                             -- Per-point width for width engine
-    pressure = 1.0,                          -- Per-point pressure value
-    selected = false,                        -- UI selection state
-    handle_selected = 0                      -- 0=none, 1=in, 2=out, 3=both
+    type = point_type or "smooth",
+    width = 1.0,
+    pressure = 1.0,
+    selected = false,
+    handle_selected = 0
   }
   self.points[self.point_count] = point
   self.cache_dirty = true
@@ -100,7 +100,6 @@ end
 Modules.Bezier = {}
 Modules.Bezier.__index = Modules.Bezier
 
--- Cubic Bezier curve evaluation using De Casteljau's algorithm
 function Modules.Bezier.evaluate(p0_x, p0_y, p1_x, p1_y, p2_x, p2_y, p3_x, p3_y, t)
   local mt = 1 - t
   local mt2 = mt * mt
@@ -114,7 +113,6 @@ function Modules.Bezier.evaluate(p0_x, p0_y, p1_x, p1_y, p2_x, p2_y, p3_x, p3_y,
   return x, y
 end
 
--- Cubic Bezier derivative (tangent) evaluation
 function Modules.Bezier.derivative(p0_x, p0_y, p1_x, p1_y, p2_x, p2_y, p3_x, p3_y, t)
   local mt = 1 - t
   local mt2 = mt * mt
@@ -126,19 +124,16 @@ function Modules.Bezier.derivative(p0_x, p0_y, p1_x, p1_y, p2_x, p2_y, p3_x, p3_
   return dx, dy
 end
 
--- Normalize a 2D vector
 function Modules.Bezier.normalize(x, y)
   local len = math.sqrt(x * x + y * y)
   if len < 1e-8 then return 0, 1 end
   return x / len, y / len
 end
 
--- Calculate perpendicular (normal) to tangent
 function Modules.Bezier.perpendicular(tx, ty)
   return -ty, tx
 end
 
--- Arc length approximation via Gaussian quadrature (adaptive)
 function Modules.Bezier.arc_length(p0_x, p0_y, p1_x, p1_y, p2_x, p2_y, p3_x, p3_y, t_start, t_end)
   local samples = 16
   local total_length = 0
@@ -163,21 +158,17 @@ end
 Modules.Tessellation = {}
 Modules.Tessellation.__index = Modules.Tessellation
 
--- Compute curvature at parameter t on Bezier curve
 function Modules.Tessellation.compute_curvature(p0_x, p0_y, p1_x, p1_y, p2_x, p2_y, p3_x, p3_y, t)
   local mt = 1 - t
   local mt2 = mt * mt
   local t2 = t * t
   
-  -- First derivative
   local dx = 3 * mt2 * (p1_x - p0_x) + 6 * mt * t * (p2_x - p1_x) + 3 * t2 * (p3_x - p2_x)
   local dy = 3 * mt2 * (p1_y - p0_y) + 6 * mt * t * (p2_y - p1_y) + 3 * t2 * (p3_y - p2_y)
   
-  -- Second derivative
   local d2x = 6 * mt * (p2_x - 2 * p1_x + p0_x) + 6 * t * (p3_x - 2 * p2_x + p1_x)
   local d2y = 6 * mt * (p2_y - 2 * p1_y + p0_y) + 6 * t * (p3_y - 2 * p2_y + p1_y)
   
-  -- Curvature = |dx * d2y - dy * d2x| / (dx^2 + dy^2)^1.5
   local numerator = math.abs(dx * d2y - dy * d2x)
   local denominator = math.pow(dx * dx + dy * dy, 1.5)
   
@@ -185,7 +176,6 @@ function Modules.Tessellation.compute_curvature(p0_x, p0_y, p1_x, p1_y, p2_x, p2
   return numerator / denominator
 end
 
--- Adaptive subdivision based on curvature and deviation
 function Modules.Tessellation.subdivide_adaptive(p0_x, p0_y, p1_x, p1_y, p2_x, p2_y, p3_x, p3_y, max_deviation, min_samples)
   local result_points = {}
   local result_count = 0
@@ -193,20 +183,17 @@ function Modules.Tessellation.subdivide_adaptive(p0_x, p0_y, p1_x, p1_y, p2_x, p
   result_count = result_count + 1
   result_points[result_count] = {x = p0_x, y = p0_y}
   
-  -- Recursive adaptive subdivision
   local function subdivide_recursive(xa, ya, xb, yb, xc, yc, xd, yd, depth)
     if depth > 10 then return end
     
     local curvature = Modules.Tessellation.compute_curvature(xa, ya, xb, yb, xc, yc, xd, yd, 0.5)
     local midpoint_x, midpoint_y = Modules.Bezier.evaluate(xa, ya, xb, yb, xc, yc, xd, yd, 0.5)
     
-    -- Linear approximation at 0.5
     local linear_x = (xa + xd) / 2
     local linear_y = (ya + yd) / 2
     local deviation = math.sqrt((midpoint_x - linear_x)^2 + (midpoint_y - linear_y)^2)
     
     if deviation > max_deviation or (depth < min_samples) then
-      -- Need more subdivision
       subdivide_recursive(xa, ya, (xa+xb)/2, (ya+yb)/2, (xb+xc)/2, (yb+yc)/2, (xb+2*xc+xd)/4, (yb+2*yc+yd)/4, depth + 1)
       result_count = result_count + 1
       result_points[result_count] = {x = midpoint_x, y = midpoint_y}
@@ -225,7 +212,6 @@ function Modules.Tessellation.subdivide_adaptive(p0_x, p0_y, p1_x, p1_y, p2_x, p
   return result_points, result_count
 end
 
--- Tessellate entire spline with adaptive sampling
 function Modules.Tessellation.tessellate_spline(spline, max_deviation, quality)
   max_deviation = max_deviation or 0.5
   quality = quality or 1.0
@@ -235,7 +221,6 @@ function Modules.Tessellation.tessellate_spline(spline, max_deviation, quality)
   local all_points = {}
   local all_count = 0
   
-  -- For each segment
   local loop_end = spline.closed and spline.point_count or (spline.point_count - 1)
   
   for i = 1, loop_end do
@@ -244,21 +229,18 @@ function Modules.Tessellation.tessellate_spline(spline, max_deviation, quality)
     local next = spline:get_point(next_idx)
     
     if current and next then
-      -- Determine control points based on point types
       local p0_x, p0_y = current.x, current.y
       local p3_x, p3_y = next.x, next.y
       
       local p1_x, p1_y = current.handle_out_x, current.handle_out_y
       local p2_x, p2_y = next.handle_in_x, next.handle_in_y
       
-      -- Subdivide this segment
       local seg_points, seg_count = Modules.Tessellation.subdivide_adaptive(
         p0_x, p0_y, p1_x, p1_y, p2_x, p2_y, p3_x, p3_y,
         max_deviation * quality,
         math.ceil(3 * quality)
       )
       
-      -- Merge segment points (skip first to avoid duplication)
       for j = 2, seg_count do
         all_count = all_count + 1
         all_points[all_count] = seg_points[j]
@@ -266,7 +248,6 @@ function Modules.Tessellation.tessellate_spline(spline, max_deviation, quality)
     end
   end
   
-  -- Add first point
   local first = spline:get_point(1)
   if first then
     table.insert(all_points, 1, {x = first.x, y = first.y})
@@ -283,18 +264,15 @@ end
 Modules.WidthEngine = {}
 Modules.WidthEngine.__index = Modules.WidthEngine
 
--- Linear width interpolation from start to end
 function Modules.WidthEngine.linear_taper(t, start_width, end_width)
   return start_width + (end_width - start_width) * t
 end
 
--- Ease-in-out width interpolation (cubic)
 function Modules.WidthEngine.ease_taper(t, start_width, end_width)
   local ease_t = t < 0.5 and (2 * t * t) or (1 - math.pow(-2 * t + 2, 2) / 2)
   return start_width + (end_width - start_width) * ease_t
 end
 
--- Bezier curve for custom width (requires 2 control points)
 function Modules.WidthEngine.bezier_taper(t, start_width, end_width, cp1, cp2)
   cp1 = cp1 or 0.3
   cp2 = cp2 or 0.7
@@ -302,7 +280,6 @@ function Modules.WidthEngine.bezier_taper(t, start_width, end_width, cp1, cp2)
   return x
 end
 
--- Per-point width with interpolation along path
 function Modules.WidthEngine.get_width_at_point(point_index, total_points, spline, start_width, end_width, taper_mode, pressure_strength)
   local t = total_points > 1 and (point_index - 1) / (total_points - 1) or 0
   
@@ -311,11 +288,10 @@ function Modules.WidthEngine.get_width_at_point(point_index, total_points, splin
     base_width = Modules.WidthEngine.ease_taper(t, start_width, end_width)
   elseif taper_mode == "Bezier" then
     base_width = Modules.WidthEngine.bezier_taper(t, start_width, end_width)
-  else  -- linear
+  else
     base_width = Modules.WidthEngine.linear_taper(t, start_width, end_width)
   end
   
-  -- Apply per-point width and pressure
   local point = spline and spline:get_point(point_index)
   if point then
     base_width = base_width * point.width * point.pressure
@@ -343,7 +319,6 @@ function Modules.StrokeBuilder.build_stroke_mesh(tessellated_points, point_count
   local indices = {}
   local index_count = 0
   
-  -- Generate centerline points and compute normals
   local centerline = {}
   local normals = {}
   local widths = {}
@@ -352,23 +327,19 @@ function Modules.StrokeBuilder.build_stroke_mesh(tessellated_points, point_count
     centerline[i] = tessellated_points[i]
     widths[i] = width_function(i, point_count)
     
-    -- Compute normal at each point
     if i == 1 then
-      -- First point: use tangent to next
       local dx = tessellated_points[2].x - tessellated_points[1].x
       local dy = tessellated_points[2].y - tessellated_points[1].y
       local tx, ty = Modules.Bezier.normalize(dx, dy)
       local nx, ny = Modules.Bezier.perpendicular(tx, ty)
       normals[i] = {x = nx, y = ny}
     elseif i == point_count then
-      -- Last point: use tangent from previous
       local dx = tessellated_points[i].x - tessellated_points[i-1].x
       local dy = tessellated_points[i].y - tessellated_points[i-1].y
       local tx, ty = Modules.Bezier.normalize(dx, dy)
       local nx, ny = Modules.Bezier.perpendicular(tx, ty)
       normals[i] = {x = nx, y = ny}
     else
-      -- Middle points: average of surrounding tangents
       local dx1 = tessellated_points[i].x - tessellated_points[i-1].x
       local dy1 = tessellated_points[i].y - tessellated_points[i-1].y
       local dx2 = tessellated_points[i+1].x - tessellated_points[i].x
@@ -385,13 +356,11 @@ function Modules.StrokeBuilder.build_stroke_mesh(tessellated_points, point_count
     end
   end
   
-  -- Build strip vertices (left and right sides)
   for i = 1, point_count do
     local center = centerline[i]
     local normal = normals[i]
     local width = widths[i] / 2
     
-    -- Right vertex (positive normal direction)
     vertex_count = vertex_count + 1
     vertices[vertex_count] = {
       x = center.x + normal.x * width,
@@ -400,7 +369,6 @@ function Modules.StrokeBuilder.build_stroke_mesh(tessellated_points, point_count
       v = (i - 1) / math.max(1, point_count - 1)
     }
     
-    -- Left vertex (negative normal direction)
     vertex_count = vertex_count + 1
     vertices[vertex_count] = {
       x = center.x - normal.x * width,
@@ -410,11 +378,9 @@ function Modules.StrokeBuilder.build_stroke_mesh(tessellated_points, point_count
     }
   end
   
-  -- Build triangle indices for strip
   for i = 1, point_count - 1 do
     local base = (i - 1) * 2
     
-    -- First triangle
     index_count = index_count + 1
     indices[index_count] = base + 1
     index_count = index_count + 1
@@ -422,7 +388,6 @@ function Modules.StrokeBuilder.build_stroke_mesh(tessellated_points, point_count
     index_count = index_count + 1
     indices[index_count] = base + 3
     
-    -- Second triangle
     index_count = index_count + 1
     indices[index_count] = base + 2
     index_count = index_count + 1
@@ -432,6 +397,409 @@ function Modules.StrokeBuilder.build_stroke_mesh(tessellated_points, point_count
   end
   
   return vertices, vertex_count, indices, index_count
+end
+
+-- ============================================================================
+-- STAGE 9: ARROWHEADS GENERATION
+-- ============================================================================
+
+Modules.Arrowheads = {}
+Modules.Arrowheads.__index = Modules.Arrowheads
+
+function Modules.Arrowheads.generate_triangle_arrow(tip_x, tip_y, base_x, base_y, length, width)
+  length = length or 30
+  width = width or 1.0
+  
+  local dx = tip_x - base_x
+  local dy = tip_y - base_y
+  local len = math.sqrt(dx * dx + dy * dy)
+  if len < 0.001 then return {} end
+  
+  dx = dx / len
+  dy = dy / len
+  
+  local px, py = Modules.Bezier.perpendicular(dx, dy)
+  
+  local vertices = {}
+  vertices[1] = {x = tip_x, y = tip_y}
+  vertices[2] = {x = tip_x - dx * length, y = tip_y - dy * length - px * length * width / 2}
+  vertices[3] = {x = tip_x - dx * length, y = tip_y - dy * length + px * length * width / 2}
+  
+  return vertices
+end
+
+function Modules.Arrowheads.generate_diamond_arrow(tip_x, tip_y, base_x, base_y, length, width)
+  length = length or 30
+  width = width or 1.0
+  
+  local dx = tip_x - base_x
+  local dy = tip_y - base_y
+  local len = math.sqrt(dx * dx + dy * dy)
+  if len < 0.001 then return {} end
+  
+  dx = dx / len
+  dy = dy / len
+  
+  local px, py = Modules.Bezier.perpendicular(dx, dy)
+  
+  local vertices = {}
+  vertices[1] = {x = tip_x, y = tip_y}
+  vertices[2] = {x = tip_x - dx * length / 2, y = tip_y - dy * length / 2 - px * length * width / 2}
+  vertices[3] = {x = tip_x - dx * length, y = tip_y - dy * length}
+  vertices[4] = {x = tip_x - dx * length / 2, y = tip_y - dy * length / 2 + px * length * width / 2}
+  
+  return vertices
+end
+
+function Modules.Arrowheads.generate_circle_arrow(tip_x, tip_y, base_x, base_y, length, width)
+  length = length or 30
+  width = width or 1.0
+  
+  local radius = length * width / 2
+  local vertices = {}
+  local segments = 16
+  
+  for i = 0, segments do
+    local angle = (i / segments) * math.pi * 2
+    vertices[i + 1] = {
+      x = tip_x - length / 2 + math.cos(angle) * radius,
+      y = tip_y + math.sin(angle) * radius
+    }
+  end
+  
+  return vertices
+end
+
+function Modules.Arrowheads.apply_arrows(vertices, indices, arrow_start, arrow_end, arrow_length, arrow_width, arrow_filled)
+  arrow_length = arrow_length or 30
+  arrow_width = arrow_width or 1.0
+  
+  local arrow_vertices = {}
+  local arrow_indices = {}
+  local arrow_count = 0
+  
+  if arrow_start and arrow_start ~= "None" and #vertices >= 2 then
+    local v1 = vertices[1]
+    local v2 = vertices[2]
+    local arrows = {}
+    
+    if arrow_start == "Triangle" then
+      arrows = Modules.Arrowheads.generate_triangle_arrow(v1.x, v1.y, v2.x, v2.y, arrow_length, arrow_width)
+    elseif arrow_start == "Diamond" then
+      arrows = Modules.Arrowheads.generate_diamond_arrow(v1.x, v1.y, v2.x, v2.y, arrow_length, arrow_width)
+    elseif arrow_start == "Circle" then
+      arrows = Modules.Arrowheads.generate_circle_arrow(v1.x, v1.y, v2.x, v2.y, arrow_length, arrow_width)
+    end
+    
+    for _, arrow_vertex in ipairs(arrows) do
+      arrow_count = arrow_count + 1
+      arrow_vertices[arrow_count] = arrow_vertex
+    end
+  end
+  
+  if arrow_end and arrow_end ~= "None" and #vertices >= 2 then
+    local v1 = vertices[#vertices]
+    local v2 = vertices[#vertices - 1]
+    local arrows = {}
+    
+    if arrow_end == "Triangle" then
+      arrows = Modules.Arrowheads.generate_triangle_arrow(v1.x, v1.y, v2.x, v2.y, arrow_length, arrow_width)
+    elseif arrow_end == "Diamond" then
+      arrows = Modules.Arrowheads.generate_diamond_arrow(v1.x, v1.y, v2.x, v2.y, arrow_length, arrow_width)
+    elseif arrow_end == "Circle" then
+      arrows = Modules.Arrowheads.generate_circle_arrow(v1.x, v1.y, v2.x, v2.y, arrow_length, arrow_width)
+    end
+    
+    for _, arrow_vertex in ipairs(arrows) do
+      arrow_count = arrow_count + 1
+      arrow_vertices[arrow_count] = arrow_vertex
+    end
+  end
+  
+  return arrow_vertices, arrow_count
+end
+
+-- ============================================================================
+-- STAGE 10: GRADIENT SYSTEM
+-- ============================================================================
+
+Modules.Gradient = {}
+Modules.Gradient.__index = Modules.Gradient
+
+function Modules.Gradient.rgb_lerp(c1, c2, t)
+  return {
+    r = c1.r + (c2.r - c1.r) * t,
+    g = c1.g + (c2.g - c1.g) * t,
+    b = c1.b + (c2.b - c1.b) * t
+  }
+end
+
+function Modules.Gradient.hsv_to_rgb(h, s, v)
+  local c = v * s
+  local h_prime = (h * 360) / 60
+  local x = c * (1 - math.abs((h_prime % 2) - 1))
+  local r, g, b = 0, 0, 0
+  
+  if h_prime < 1 then r, g, b = c, x, 0
+  elseif h_prime < 2 then r, g, b = x, c, 0
+  elseif h_prime < 3 then r, g, b = 0, c, x
+  elseif h_prime < 4 then r, g, b = 0, x, c
+  elseif h_prime < 5 then r, g, b = x, 0, c
+  else r, g, b = c, 0, x
+  end
+  
+  local m = v - c
+  return {r = r + m, g = g + m, b = b + m}
+end
+
+function Modules.Gradient.get_color_at_t(gradient_type, color_mode, t, color1, color2, color3, color4)
+  color1 = color1 or {r = 0, g = 0, b = 0}
+  color2 = color2 or {r = 1, g = 1, b = 1}
+  color3 = color3 or {r = 0.5, g = 0.5, b = 0.5}
+  color4 = color4 or {r = 1, g = 0, b = 0}
+  
+  t = math.max(0, math.min(1, t))
+  
+  if gradient_type == "Solid" then
+    return color1
+  elseif gradient_type == "2-Color" then
+    return Modules.Gradient.rgb_lerp(color1, color2, t)
+  elseif gradient_type == "3-Color" then
+    if t < 0.5 then
+      return Modules.Gradient.rgb_lerp(color1, color2, t * 2)
+    else
+      return Modules.Gradient.rgb_lerp(color2, color3, (t - 0.5) * 2)
+    end
+  elseif gradient_type == "4-Color" then
+    if t < 0.333 then
+      return Modules.Gradient.rgb_lerp(color1, color2, t * 3)
+    elseif t < 0.666 then
+      return Modules.Gradient.rgb_lerp(color2, color3, (t - 0.333) * 3)
+    else
+      return Modules.Gradient.rgb_lerp(color3, color4, (t - 0.666) * 3)
+    end
+  elseif gradient_type == "Rainbow" then
+    local hue = t
+    return Modules.Gradient.hsv_to_rgb(hue, 1.0, 1.0)
+  end
+  
+  return color1
+end
+
+function Modules.Gradient.apply_gradient_to_vertices(vertices, gradient_type, color_mode, color1, color2, color3, color4)
+  for i, vertex in ipairs(vertices) do
+    local t = vertex.v or ((i - 1) / math.max(1, #vertices - 1))
+    local color = Modules.Gradient.get_color_at_t(gradient_type, color_mode, t, color1, color2, color3, color4)
+    vertex.r = color.r
+    vertex.g = color.g
+    vertex.b = color.b
+  end
+end
+
+-- ============================================================================
+-- STAGE 11: GLOW EFFECT SYSTEM
+-- ============================================================================
+
+Modules.Glow = {}
+Modules.Glow.__index = Modules.Glow
+
+function Modules.Glow.apply_glow(vertices, glow_size, glow_intensity, glow_threshold, glow_color)
+  glow_size = glow_size or 10
+  glow_intensity = glow_intensity or 1.0
+  glow_threshold = glow_threshold or 0.5
+  glow_color = glow_color or {r = 1.0, g = 1.0, b = 1.0}
+  
+  local glow_vertices = {}
+  
+  for i, vertex in ipairs(vertices) do
+    glow_vertices[i] = {
+      x = vertex.x,
+      y = vertex.y,
+      u = vertex.u,
+      v = vertex.v,
+      r = vertex.r or 1.0,
+      g = vertex.g or 1.0,
+      b = vertex.b or 1.0,
+      glow_size = glow_size,
+      glow_intensity = glow_intensity,
+      glow_threshold = glow_threshold,
+      glow_r = glow_color.r,
+      glow_g = glow_color.g,
+      glow_b = glow_color.b
+    }
+  end
+  
+  return glow_vertices
+end
+
+-- ============================================================================
+-- STAGE 12: NOISE EFFECT SYSTEM
+-- ============================================================================
+
+Modules.Noise = {}
+Modules.Noise.__index = Modules.Noise
+
+local function seeded_perlin_noise(seed, x, y)
+  local n = math.sin(seed + x * 12.9898 + y * 78.233) * 43758.5453
+  return n - math.floor(n)
+end
+
+function Modules.Noise.apply_position_jitter(vertices, jitter_amount, noise_frequency, seed)
+  jitter_amount = jitter_amount or 0
+  noise_frequency = noise_frequency or 2.0
+  seed = seed or 42
+  
+  local jittered = {}
+  
+  for i, vertex in ipairs(vertices) do
+    local noise_x = seeded_perlin_noise(seed, i * noise_frequency, 0) * 2 - 1
+    local noise_y = seeded_perlin_noise(seed + 1, i * noise_frequency, 1) * 2 - 1
+    
+    jittered[i] = {
+      x = vertex.x + noise_x * jitter_amount,
+      y = vertex.y + noise_y * jitter_amount,
+      u = vertex.u,
+      v = vertex.v,
+      r = vertex.r,
+      g = vertex.g,
+      b = vertex.b
+    }
+  end
+  
+  return jittered
+end
+
+function Modules.Noise.apply_width_jitter(tessellated_points, width_function, jitter_amount, noise_frequency, seed)
+  jitter_amount = jitter_amount or 0
+  noise_frequency = noise_frequency or 2.0
+  seed = seed or 42
+  
+  local function jittered_width_fn(i, total)
+    local base_width = width_function(i, total)
+    local noise = seeded_perlin_noise(seed, i * noise_frequency, 0) * 2 - 1
+    return base_width * (1 + noise * jitter_amount)
+  end
+  
+  return jittered_width_fn
+end
+
+-- ============================================================================
+-- STAGE 13: REPEATERS SYSTEM
+-- ============================================================================
+
+Modules.Repeaters = {}
+Modules.Repeaters.__index = Modules.Repeaters
+
+function Modules.Repeaters.repeat_geometry(vertices, indices, repeat_count, repeat_mode, repeat_offset, repeat_scale, repeat_rotation, randomness)
+  repeat_count = repeat_count or 1
+  repeat_mode = repeat_mode or "Linear"
+  repeat_offset = repeat_offset or 50
+  repeat_scale = repeat_scale or 1.0
+  repeat_rotation = repeat_rotation or 0
+  randomness = randomness or 0
+  
+  if repeat_count <= 1 then return vertices, indices end
+  
+  local all_vertices = {}
+  local all_indices = {}
+  local vertex_offset = 0
+  
+  for rep = 0, repeat_count - 1 do
+    local angle = (repeat_rotation * rep * math.pi / 180)
+    local scale = repeat_scale
+    local offset_x, offset_y = 0, 0
+    
+    if repeat_mode == "Linear" then
+      offset_x = repeat_offset * rep
+    elseif repeat_mode == "Radial" then
+      offset_x = math.cos(angle) * repeat_offset * rep
+      offset_y = math.sin(angle) * repeat_offset * rep
+    elseif repeat_mode == "Mirror" and rep > 0 then
+      scale = -scale
+    end
+    
+    for _, vertex in ipairs(vertices) do
+      local x, y = vertex.x, vertex.y
+      
+      if repeat_mode == "Linear" then
+        x = x + offset_x
+        y = y + offset_y
+      end
+      
+      table.insert(all_vertices, {
+        x = x * scale,
+        y = y * scale,
+        u = vertex.u,
+        v = vertex.v,
+        r = vertex.r,
+        g = vertex.g,
+        b = vertex.b
+      })
+    end
+    
+    for _, idx in ipairs(indices) do
+      table.insert(all_indices, idx + vertex_offset)
+    end
+    
+    vertex_offset = vertex_offset + #vertices
+  end
+  
+  return all_vertices, all_indices
+end
+
+-- ============================================================================
+-- STAGE 14: GPU OPTIMIZATION & CACHING
+-- ============================================================================
+
+Modules.GPUOptimization = {}
+Modules.GPUOptimization.__index = Modules.GPUOptimization
+
+function Modules.GPUOptimization.create_cache()
+  local cache = {
+    tessellated_points = nil,
+    tessellated_count = 0,
+    mesh_vertices = nil,
+    mesh_indices = nil,
+    cache_key = nil,
+    dirty = true,
+    memory_usage = 0
+  }
+  return cache
+end
+
+function Modules.GPUOptimization.compute_cache_key(spline, quality, start_width, end_width, taper_mode)
+  local key = ""
+  for i = 1, spline.point_count do
+    local p = spline:get_point(i)
+    key = key .. string.format("%.0f,%.0f;", p.x, p.y)
+  end
+  key = key .. tostring(quality) .. tostring(start_width) .. tostring(end_width) .. tostring(taper_mode)
+  return key
+end
+
+function Modules.GPUOptimization.should_rebuild_cache(current_key, cached_key)
+  return current_key ~= cached_key
+end
+
+function Modules.GPUOptimization.estimate_memory(vertices, indices)
+  local vertex_size = 32
+  local index_size = 4
+  return (#vertices * vertex_size) + (#indices * index_size)
+end
+
+function Modules.GPUOptimization.preallocate_buffers(estimated_vertex_count, estimated_index_count)
+  local vertices = {}
+  local indices = {}
+  
+  for i = 1, estimated_vertex_count do
+    vertices[i] = {x = 0, y = 0, u = 0, v = 0}
+  end
+  
+  for i = 1, estimated_index_count do
+    indices[i] = 0
+  end
+  
+  return vertices, indices
 end
 
 -- ============================================================================
@@ -446,7 +814,6 @@ function Modules.TrimAnimation.apply_trim(vertices, indices, trim_start, trim_en
   trim_end = trim_end or 1
   trim_offset = trim_offset or 0
   
-  -- Apply offset
   trim_start = (trim_start + trim_offset) % 1.0
   trim_end = (trim_end + trim_offset) % 1.0
   
@@ -474,7 +841,6 @@ function Modules.TrimAnimation.apply_trim(vertices, indices, trim_start, trim_en
   return filtered_vertices, filtered_indices
 end
 
--- Grow direction animation
 function Modules.TrimAnimation.apply_grow_direction(trim_start, trim_end, direction, animation_progress)
   animation_progress = animation_progress or 0
   
@@ -491,7 +857,7 @@ function Modules.TrimAnimation.apply_grow_direction(trim_start, trim_end, direct
     local progress = animation_progress * width / 2
     trim_start = trim_start + progress
     trim_end = trim_end - progress
-  else -- Forward
+  else
     trim_start = animation_progress
   end
   
@@ -505,13 +871,11 @@ end
 Modules.PressureSimulation = {}
 Modules.PressureSimulation.__index = Modules.PressureSimulation
 
--- Simple perlin-like noise for pressure curves
 local function seeded_random(seed, index)
   local x = math.sin(seed * 12.9898 + index * 78.233) * 43758.5453
   return x - math.floor(x)
 end
 
--- Pressure curve evaluation with falloff
 function Modules.PressureSimulation.get_pressure(position, seed, strength, falloff, curve_type)
   strength = strength or 0.5
   falloff = falloff or 1.0
@@ -519,10 +883,8 @@ function Modules.PressureSimulation.get_pressure(position, seed, strength, fallo
   
   if strength == 0 then return 1.0 end
   
-  -- Generate pressure value using position and seed
   local pressure = 1.0 - strength * math.abs(seeded_random(seed, math.floor(position * 100)))
   
-  -- Apply falloff curve
   if falloff ~= 1.0 then
     pressure = math.pow(pressure, falloff)
   end
@@ -530,7 +892,6 @@ function Modules.PressureSimulation.get_pressure(position, seed, strength, fallo
   return math.max(0.1, pressure)
 end
 
--- Animate pressure per point along path
 function Modules.PressureSimulation.apply_pressure_to_points(spline, seed, strength, falloff, animate_time)
   animate_time = animate_time or 0
   
@@ -551,7 +912,6 @@ end
 Modules.Inspector = {}
 Modules.Inspector.__index = Modules.Inspector
 
--- Control definition structures
 Modules.Inspector.ControlTypes = {
   BUTTON = "button",
   CHECKBOX = "checkbox",
@@ -563,7 +923,6 @@ Modules.Inspector.ControlTypes = {
   POINT = "point"
 }
 
--- Parameter group definitions
 Modules.Inspector.ParameterGroups = {
   GENERAL = "General",
   SPLINE = "Spline",
@@ -582,245 +941,58 @@ Modules.Inspector.ParameterGroups = {
 
 function Modules.Inspector.create_parameter_list()
   return {
-    -- ========== GENERAL GROUP ==========
-    {
-      name = "Enabled",
-      group = Modules.Inspector.ParameterGroups.GENERAL,
-      type = Modules.Inspector.ControlTypes.CHECKBOX,
-      label = "Enabled",
-      tooltip = "Enable/disable the line rendering",
-      default = true,
-      animatable = true
-    },
-    {
-      name = "Quality",
-      group = Modules.Inspector.ParameterGroups.GENERAL,
-      type = Modules.Inspector.ControlTypes.SLIDER,
-      label = "Quality",
-      tooltip = "Tessellation quality (1=fast, 10=high quality)",
-      min = 1,
-      max = 10,
-      default = 5,
-      animatable = false
-    },
-
-    -- ========== SPLINE GROUP ==========
-    {
-      name = "SplineClosed",
-      group = Modules.Inspector.ParameterGroups.SPLINE,
-      type = Modules.Inspector.ControlTypes.CHECKBOX,
-      label = "Closed Spline",
-      tooltip = "Connect last point to first point",
-      default = false,
-      animatable = false
-    },
-
-    -- ========== WIDTH GROUP ==========
-    {
-      name = "StartWidth",
-      group = Modules.Inspector.ParameterGroups.WIDTH,
-      type = Modules.Inspector.ControlTypes.SLIDER,
-      label = "Start Width",
-      tooltip = "Width at the beginning of the line",
-      min = 0.1,
-      max = 500,
-      default = 10,
-      animatable = true
-    },
-    {
-      name = "EndWidth",
-      group = Modules.Inspector.ParameterGroups.WIDTH,
-      type = Modules.Inspector.ControlTypes.SLIDER,
-      label = "End Width",
-      tooltip = "Width at the end of the line",
-      min = 0.1,
-      max = 500,
-      default = 10,
-      animatable = true
-    },
-    {
-      name = "TaperMode",
-      group = Modules.Inspector.ParameterGroups.WIDTH,
-      type = Modules.Inspector.ControlTypes.COMBO,
-      label = "Taper Mode",
-      tooltip = "Width interpolation mode",
-      options = {"Linear", "Ease", "Bezier", "Custom"},
-      default = "Linear",
-      animatable = false
-    },
-    {
-      name = "WidthMultiplier",
-      group = Modules.Inspector.ParameterGroups.WIDTH,
-      type = Modules.Inspector.ControlTypes.SLIDER,
-      label = "Width Multiplier",
-      tooltip = "Overall width scale factor",
-      min = 0.1,
-      max = 5.0,
-      default = 1.0,
-      animatable = true
-    },
-    {
-      name = "PressureStrength",
-      group = Modules.Inspector.ParameterGroups.WIDTH,
-      type = Modules.Inspector.ControlTypes.SLIDER,
-      label = "Pressure Strength",
-      tooltip = "Pressure effect intensity",
-      min = 0,
-      max = 1.0,
-      default = 0.5,
-      animatable = true
-    },
-    {
-      name = "PressureFalloff",
-      group = Modules.Inspector.ParameterGroups.WIDTH,
-      type = Modules.Inspector.ControlTypes.SLIDER,
-      label = "Pressure Falloff",
-      tooltip = "Pressure curve falloff",
-      min = 0.1,
-      max = 10.0,
-      default = 1.0,
-      animatable = true
-    },
-    {
-      name = "PressureSeed",
-      group = Modules.Inspector.ParameterGroups.WIDTH,
-      type = Modules.Inspector.ControlTypes.SCREW,
-      label = "Pressure Seed",
-      tooltip = "Random seed for pressure variation",
-      min = 0,
-      max = 65535,
-      default = 42,
-      animatable = false
-    },
-
-    -- ========== ANIMATION GROUP ==========
-    {
-      name = "TrimStart",
-      group = Modules.Inspector.ParameterGroups.ANIMATION,
-      type = Modules.Inspector.ControlTypes.SLIDER,
-      label = "Trim Start",
-      tooltip = "Start position of visible line (0-1)",
-      min = 0,
-      max = 1.0,
-      default = 0,
-      animatable = true
-    },
-    {
-      name = "TrimEnd",
-      group = Modules.Inspector.ParameterGroups.ANIMATION,
-      type = Modules.Inspector.ControlTypes.SLIDER,
-      label = "Trim End",
-      tooltip = "End position of visible line (0-1)",
-      min = 0,
-      max = 1.0,
-      default = 1.0,
-      animatable = true
-    },
-    {
-      name = "TrimOffset",
-      group = Modules.Inspector.ParameterGroups.ANIMATION,
-      type = Modules.Inspector.ControlTypes.SLIDER,
-      label = "Trim Offset",
-      tooltip = "Offset for trim range",
-      min = -1.0,
-      max = 1.0,
-      default = 0,
-      animatable = true
-    },
-    {
-      name = "GrowDirection",
-      group = Modules.Inspector.ParameterGroups.ANIMATION,
-      type = Modules.Inspector.ControlTypes.COMBO,
-      label = "Grow Direction",
-      tooltip = "Direction of line growth",
-      options = {"Forward", "Backward", "Center", "Both"},
-      default = "Forward",
-      animatable = false
-    },
-
-    -- ========== STROKE GROUP ==========
-    {
-      name = "StrokeCapType",
-      group = Modules.Inspector.ParameterGroups.STROKE,
-      type = Modules.Inspector.ControlTypes.COMBO,
-      label = "Cap Type",
-      tooltip = "Line cap style",
-      options = {"Butt", "Round", "Square"},
-      default = "Round",
-      animatable = false
-    },
-    {
-      name = "StrokeJoinType",
-      group = Modules.Inspector.ParameterGroups.STROKE,
-      type = Modules.Inspector.ControlTypes.COMBO,
-      label = "Join Type",
-      tooltip = "Line join style",
-      options = {"Miter", "Round", "Bevel"},
-      default = "Round",
-      animatable = false
-    },
-    {
-      name = "LineOpacity",
-      group = Modules.Inspector.ParameterGroups.STROKE,
-      type = Modules.Inspector.ControlTypes.SLIDER,
-      label = "Opacity",
-      tooltip = "Line opacity (0-100%)",
-      min = 0,
-      max = 100,
-      default = 100,
-      animatable = true
-    },
-    {
-      name = "LineColor",
-      group = Modules.Inspector.ParameterGroups.STROKE,
-      type = Modules.Inspector.ControlTypes.COLOR,
-      label = "Color",
-      tooltip = "Solid line color",
-      default = {r = 1.0, g = 1.0, b = 1.0},
-      animatable = true
-    },
-
-    -- ========== ADVANCED GROUP ==========
-    {
-      name = "AnimationMode",
-      group = Modules.Inspector.ParameterGroups.ADVANCED,
-      type = Modules.Inspector.ControlTypes.COMBO,
-      label = "Mode",
-      tooltip = "Advanced animation preset",
-      options = {"None", "Write-On", "Erase", "Draw Loop", "Bounce"},
-      default = "None",
-      animatable = false
-    },
-    {
-      name = "PulseAmount",
-      group = Modules.Inspector.ParameterGroups.ADVANCED,
-      type = Modules.Inspector.ControlTypes.SLIDER,
-      label = "Pulse Amount",
-      tooltip = "Width pulse effect strength",
-      min = 0,
-      max = 1.0,
-      default = 0,
-      animatable = true
-    },
-
-    -- ========== PERFORMANCE GROUP ==========
-    {
-      name = "CacheEnabled",
-      group = Modules.Inspector.ParameterGroups.PERFORMANCE,
-      type = Modules.Inspector.ControlTypes.CHECKBOX,
-      label = "Cache Enabled",
-      tooltip = "Enable tessellation caching",
-      default = true,
-      animatable = false
-    }
+    {name = "Enabled", group = Modules.Inspector.ParameterGroups.GENERAL, type = Modules.Inspector.ControlTypes.CHECKBOX, label = "Enabled", tooltip = "Enable/disable rendering", default = true, animatable = true},
+    {name = "Quality", group = Modules.Inspector.ParameterGroups.GENERAL, type = Modules.Inspector.ControlTypes.SLIDER, label = "Quality", tooltip = "Tessellation quality", min = 1, max = 10, default = 5, animatable = false},
+    {name = "SplineClosed", group = Modules.Inspector.ParameterGroups.SPLINE, type = Modules.Inspector.ControlTypes.CHECKBOX, label = "Closed", tooltip = "Close spline", default = false, animatable = false},
+    {name = "StartWidth", group = Modules.Inspector.ParameterGroups.WIDTH, type = Modules.Inspector.ControlTypes.SLIDER, label = "Start Width", tooltip = "Start width", min = 0.1, max = 500, default = 10, animatable = true},
+    {name = "EndWidth", group = Modules.Inspector.ParameterGroups.WIDTH, type = Modules.Inspector.ControlTypes.SLIDER, label = "End Width", tooltip = "End width", min = 0.1, max = 500, default = 10, animatable = true},
+    {name = "TaperMode", group = Modules.Inspector.ParameterGroups.WIDTH, type = Modules.Inspector.ControlTypes.COMBO, label = "Taper", tooltip = "Taper mode", options = {"Linear", "Ease", "Bezier"}, default = "Linear", animatable = false},
+    {name = "WidthMultiplier", group = Modules.Inspector.ParameterGroups.WIDTH, type = Modules.Inspector.ControlTypes.SLIDER, label = "Multiplier", tooltip = "Width multiplier", min = 0.1, max = 5.0, default = 1.0, animatable = true},
+    {name = "PressureStrength", group = Modules.Inspector.ParameterGroups.WIDTH, type = Modules.Inspector.ControlTypes.SLIDER, label = "Pressure Strength", tooltip = "Pressure strength", min = 0, max = 1.0, default = 0.5, animatable = true},
+    {name = "PressureFalloff", group = Modules.Inspector.ParameterGroups.WIDTH, type = Modules.Inspector.ControlTypes.SLIDER, label = "Falloff", tooltip = "Pressure falloff", min = 0.1, max = 10.0, default = 1.0, animatable = true},
+    {name = "PressureSeed", group = Modules.Inspector.ParameterGroups.WIDTH, type = Modules.Inspector.ControlTypes.SCREW, label = "Seed", tooltip = "Pressure seed", min = 0, max = 65535, default = 42, animatable = false},
+    {name = "TrimStart", group = Modules.Inspector.ParameterGroups.ANIMATION, type = Modules.Inspector.ControlTypes.SLIDER, label = "Trim Start", tooltip = "Start trim", min = 0, max = 1.0, default = 0, animatable = true},
+    {name = "TrimEnd", group = Modules.Inspector.ParameterGroups.ANIMATION, type = Modules.Inspector.ControlTypes.SLIDER, label = "Trim End", tooltip = "End trim", min = 0, max = 1.0, default = 1.0, animatable = true},
+    {name = "TrimOffset", group = Modules.Inspector.ParameterGroups.ANIMATION, type = Modules.Inspector.ControlTypes.SLIDER, label = "Offset", tooltip = "Trim offset", min = -1.0, max = 1.0, default = 0, animatable = true},
+    {name = "GrowDirection", group = Modules.Inspector.ParameterGroups.ANIMATION, type = Modules.Inspector.ControlTypes.COMBO, label = "Direction", tooltip = "Grow direction", options = {"Forward", "Backward", "Center", "Both"}, default = "Forward", animatable = false},
+    {name = "StrokeCapType", group = Modules.Inspector.ParameterGroups.STROKE, type = Modules.Inspector.ControlTypes.COMBO, label = "Cap", tooltip = "Cap style", options = {"Butt", "Round", "Square"}, default = "Round", animatable = false},
+    {name = "StrokeJoinType", group = Modules.Inspector.ParameterGroups.STROKE, type = Modules.Inspector.ControlTypes.COMBO, label = "Join", tooltip = "Join style", options = {"Miter", "Round", "Bevel"}, default = "Round", animatable = false},
+    {name = "LineOpacity", group = Modules.Inspector.ParameterGroups.STROKE, type = Modules.Inspector.ControlTypes.SLIDER, label = "Opacity", tooltip = "Opacity", min = 0, max = 100, default = 100, animatable = true},
+    {name = "LineColor", group = Modules.Inspector.ParameterGroups.STROKE, type = Modules.Inspector.ControlTypes.COLOR, label = "Color", tooltip = "Line color", default = {r = 1.0, g = 1.0, b = 1.0}, animatable = true},
+    {name = "ArrowStart", group = Modules.Inspector.ParameterGroups.ARROWHEADS, type = Modules.Inspector.ControlTypes.COMBO, label = "Start", tooltip = "Start arrow", options = {"None", "Triangle", "Diamond", "Circle"}, default = "None", animatable = false},
+    {name = "ArrowEnd", group = Modules.Inspector.ParameterGroups.ARROWHEADS, type = Modules.Inspector.ControlTypes.COMBO, label = "End", tooltip = "End arrow", options = {"None", "Triangle", "Diamond", "Circle"}, default = "None", animatable = false},
+    {name = "ArrowLength", group = Modules.Inspector.ParameterGroups.ARROWHEADS, type = Modules.Inspector.ControlTypes.SLIDER, label = "Length", tooltip = "Arrow length", min = 5, max = 200, default = 30, animatable = true},
+    {name = "ArrowWidth", group = Modules.Inspector.ParameterGroups.ARROWHEADS, type = Modules.Inspector.ControlTypes.SLIDER, label = "Width", tooltip = "Arrow width", min = 0.5, max = 3.0, default = 1.0, animatable = true},
+    {name = "GradientType", group = Modules.Inspector.ParameterGroups.GRADIENT, type = Modules.Inspector.ControlTypes.COMBO, label = "Type", tooltip = "Gradient type", options = {"Solid", "2-Color", "3-Color", "4-Color", "Rainbow"}, default = "Solid", animatable = false},
+    {name = "GradientColor1", group = Modules.Inspector.ParameterGroups.GRADIENT, type = Modules.Inspector.ControlTypes.COLOR, label = "Color 1", tooltip = "Gradient color 1", default = {r = 0, g = 0, b = 0}, animatable = true},
+    {name = "GradientColor2", group = Modules.Inspector.ParameterGroups.GRADIENT, type = Modules.Inspector.ControlTypes.COLOR, label = "Color 2", tooltip = "Gradient color 2", default = {r = 1, g = 1, b = 1}, animatable = true},
+    {name = "GradientColor3", group = Modules.Inspector.ParameterGroups.GRADIENT, type = Modules.Inspector.ControlTypes.COLOR, label = "Color 3", tooltip = "Gradient color 3", default = {r = 0.5, g = 0.5, b = 0.5}, animatable = true},
+    {name = "GradientColor4", group = Modules.Inspector.ParameterGroups.GRADIENT, type = Modules.Inspector.ControlTypes.COLOR, label = "Color 4", tooltip = "Gradient color 4", default = {r = 1, g = 0, b = 0}, animatable = true},
+    {name = "NoiseEnabled", group = Modules.Inspector.ParameterGroups.NOISE, type = Modules.Inspector.ControlTypes.CHECKBOX, label = "Enabled", tooltip = "Enable noise", default = false, animatable = false},
+    {name = "PositionJitter", group = Modules.Inspector.ParameterGroups.NOISE, type = Modules.Inspector.ControlTypes.SLIDER, label = "Position", tooltip = "Position jitter", min = 0, max = 50, default = 0, animatable = true},
+    {name = "NoiseFrequency", group = Modules.Inspector.ParameterGroups.NOISE, type = Modules.Inspector.ControlTypes.SLIDER, label = "Frequency", tooltip = "Noise frequency", min = 0.1, max = 10.0, default = 2.0, animatable = true},
+    {name = "NoiseSeed", group = Modules.Inspector.ParameterGroups.NOISE, type = Modules.Inspector.ControlTypes.SCREW, label = "Seed", tooltip = "Noise seed", min = 0, max = 65535, default = 42, animatable = false},
+    {name = "GlowEnabled", group = Modules.Inspector.ParameterGroups.GLOW, type = Modules.Inspector.ControlTypes.CHECKBOX, label = "Enabled", tooltip = "Enable glow", default = false, animatable = false},
+    {name = "GlowSize", group = Modules.Inspector.ParameterGroups.GLOW, type = Modules.Inspector.ControlTypes.SLIDER, label = "Size", tooltip = "Glow size", min = 0, max = 100, default = 10, animatable = true},
+    {name = "GlowIntensity", group = Modules.Inspector.ParameterGroups.GLOW, type = Modules.Inspector.ControlTypes.SLIDER, label = "Intensity", tooltip = "Glow intensity", min = 0, max = 3.0, default = 1.0, animatable = true},
+    {name = "GlowColor", group = Modules.Inspector.ParameterGroups.GLOW, type = Modules.Inspector.ControlTypes.COLOR, label = "Color", tooltip = "Glow color", default = {r = 1.0, g = 1.0, b = 1.0}, animatable = true},
+    {name = "DashEnabled", group = Modules.Inspector.ParameterGroups.DASH, type = Modules.Inspector.ControlTypes.CHECKBOX, label = "Enabled", tooltip = "Enable dash", default = false, animatable = false},
+    {name = "DashLength", group = Modules.Inspector.ParameterGroups.DASH, type = Modules.Inspector.ControlTypes.SLIDER, label = "Length", tooltip = "Dash length", min = 1, max = 200, default = 20, animatable = true},
+    {name = "GapLength", group = Modules.Inspector.ParameterGroups.DASH, type = Modules.Inspector.ControlTypes.SLIDER, label = "Gap", tooltip = "Gap length", min = 1, max = 200, default = 10, animatable = true},
+    {name = "DashOffset", group = Modules.Inspector.ParameterGroups.DASH, type = Modules.Inspector.ControlTypes.SLIDER, label = "Offset", tooltip = "Dash offset", min = -200, max = 200, default = 0, animatable = true},
+    {name = "RepeatCount", group = Modules.Inspector.ParameterGroups.REPEATERS, type = Modules.Inspector.ControlTypes.SCREW, label = "Count", tooltip = "Repeat count", min = 1, max = 50, default = 1, animatable = false},
+    {name = "RepeatMode", group = Modules.Inspector.ParameterGroups.REPEATERS, type = Modules.Inspector.ControlTypes.COMBO, label = "Mode", tooltip = "Repeat mode", options = {"Linear", "Radial", "Mirror"}, default = "Linear", animatable = false},
+    {name = "RepeatOffset", group = Modules.Inspector.ParameterGroups.REPEATERS, type = Modules.Inspector.ControlTypes.SLIDER, label = "Offset", tooltip = "Repeat offset", min = 0, max = 500, default = 50, animatable = true},
+    {name = "RepeatScale", group = Modules.Inspector.ParameterGroups.REPEATERS, type = Modules.Inspector.ControlTypes.SLIDER, label = "Scale", tooltip = "Repeat scale", min = 0.1, max = 3.0, default = 1.0, animatable = true},
+    {name = "RepeatRotation", group = Modules.Inspector.ParameterGroups.REPEATERS, type = Modules.Inspector.ControlTypes.SLIDER, label = "Rotation", tooltip = "Repeat rotation", min = 0, max = 360, default = 0, animatable = true},
+    {name = "PulseAmount", group = Modules.Inspector.ParameterGroups.ADVANCED, type = Modules.Inspector.ControlTypes.SLIDER, label = "Pulse", tooltip = "Pulse amount", min = 0, max = 1.0, default = 0, animatable = true},
+    {name = "CacheEnabled", group = Modules.Inspector.ParameterGroups.PERFORMANCE, type = Modules.Inspector.ControlTypes.CHECKBOX, label = "Cache", tooltip = "Enable cache", default = true, animatable = false}
   }
 end
 
 function Modules.Inspector.get_parameter_by_name(param_list, name)
   for _, param in ipairs(param_list) do
-    if param.name == name then
-      return param
-    end
+    if param.name == name then return param end
   end
   return nil
 end
@@ -832,24 +1004,20 @@ end
 function SplineTaperPro.new()
   local self = setmetatable({}, SplineTaperPro)
   
-  -- Initialize spline
   self.spline = Modules.Spline.new()
-  
-  -- Animation state
   self.time = 0
   self.frame_rate = 24
   self.frame_number = 0
   
-  -- Render state
   self.mesh_vertices = {}
   self.mesh_indices = {}
   self.mesh_dirty = true
   
-  -- Trim animation state
   self.trim_vertices = {}
   self.trim_indices = {}
   
-  -- Inspector parameters
+  self.cache = Modules.GPUOptimization.create_cache()
+  
   self.parameters = {}
   local param_list = Modules.Inspector.create_parameter_list()
   for _, param in ipairs(param_list) do
@@ -866,9 +1034,9 @@ end
 function SplineTaperPro:set_parameter(name, value)
   self.parameters[name] = value
   
-  -- Mark mesh dirty for relevant parameters
   if name == "StartWidth" or name == "EndWidth" or name == "TaperMode" or
-     name == "WidthMultiplier" or name == "Quality" or name == "SplineClosed" then
+     name == "WidthMultiplier" or name == "Quality" or name == "SplineClosed" or
+     name == "PressureStrength" or name == "PositionJitter" or name == "RepeatCount" then
     self.mesh_dirty = true
   end
 end
@@ -884,7 +1052,6 @@ function SplineTaperPro:update_mesh(max_deviation, frame_time)
   local end_width = self:get_parameter("EndWidth") * self:get_parameter("WidthMultiplier")
   local taper_mode = self:get_parameter("TaperMode")
   
-  -- Apply pressure simulation
   Modules.PressureSimulation.apply_pressure_to_points(
     self.spline,
     self:get_parameter("PressureSeed"),
@@ -893,7 +1060,6 @@ function SplineTaperPro:update_mesh(max_deviation, frame_time)
     frame_time
   )
   
-  -- Tessellate spline
   local tess_points, tess_count = Modules.Tessellation.tessellate_spline(self.spline, max_deviation, 1.0)
   
   if tess_count < 2 then
@@ -902,12 +1068,19 @@ function SplineTaperPro:update_mesh(max_deviation, frame_time)
     return
   end
   
-  -- Width function
   local function width_fn(i, total)
     return Modules.WidthEngine.get_width_at_point(i, total, nil, start_width, end_width, taper_mode, 1.0)
   end
   
-  -- Build stroke mesh
+  if self:get_parameter("NoiseEnabled") then
+    width_fn = Modules.Noise.apply_width_jitter(
+      tess_points, width_fn,
+      self:get_parameter("PositionJitter"),
+      self:get_parameter("NoiseFrequency"),
+      self:get_parameter("NoiseSeed")
+    )
+  end
+  
   self.mesh_vertices, _, self.mesh_indices, _ = Modules.StrokeBuilder.build_stroke_mesh(
     tess_points, tess_count, width_fn,
     self:get_parameter("StrokeCapType"),
@@ -915,7 +1088,51 @@ function SplineTaperPro:update_mesh(max_deviation, frame_time)
     4.0
   )
   
-  -- Apply trim animation
+  if self:get_parameter("GradientType") ~= "Solid" then
+    Modules.Gradient.apply_gradient_to_vertices(
+      self.mesh_vertices,
+      self:get_parameter("GradientType"),
+      "RGB",
+      self:get_parameter("GradientColor1"),
+      self:get_parameter("GradientColor2"),
+      self:get_parameter("GradientColor3"),
+      self:get_parameter("GradientColor4")
+    )
+  end
+  
+  if self:get_parameter("GlowEnabled") then
+    self.mesh_vertices = Modules.Glow.apply_glow(
+      self.mesh_vertices,
+      self:get_parameter("GlowSize"),
+      self:get_parameter("GlowIntensity"),
+      0.5,
+      self:get_parameter("GlowColor")
+    )
+  end
+  
+  local arrow_verts, _ = Modules.Arrowheads.apply_arrows(
+    self.mesh_vertices,
+    self.mesh_indices,
+    self:get_parameter("ArrowStart"),
+    self:get_parameter("ArrowEnd"),
+    self:get_parameter("ArrowLength"),
+    self:get_parameter("ArrowWidth"),
+    true
+  )
+  
+  if self:get_parameter("RepeatCount") > 1 then
+    self.mesh_vertices, self.mesh_indices = Modules.Repeaters.repeat_geometry(
+      self.mesh_vertices,
+      self.mesh_indices,
+      self:get_parameter("RepeatCount"),
+      self:get_parameter("RepeatMode"),
+      self:get_parameter("RepeatOffset"),
+      self:get_parameter("RepeatScale"),
+      self:get_parameter("RepeatRotation"),
+      0
+    )
+  end
+  
   local trim_start = self:get_parameter("TrimStart")
   local trim_end = self:get_parameter("TrimEnd")
   local trim_offset = self:get_parameter("TrimOffset")
@@ -949,7 +1166,6 @@ FuseRegData = {
 function Create()
   instance = SplineTaperPro.new()
   
-  -- Initialize with default spline
   instance:add_control_point(100, 100)
   instance:add_control_point(300, 200)
   instance:add_control_point(500, 100)
@@ -966,20 +1182,16 @@ end
 function Process(req)
   if not req.Task then return end
   
-  -- Update frame number
   instance.frame_number = (instance.frame_number or 0) + 1
   
-  -- Update mesh if needed
   if instance.mesh_dirty then
     instance:update_mesh(0.5, instance.frame_number / 24.0)
   end
   
-  -- Basic rendering placeholder - will be expanded in later stages
   local out = req:GetOutputData()
   if out then
-    -- Rendering code will be implemented in Stage 16
+    -- Rendering will be implemented in Stage 15
   end
 end
 
--- Export module for testing
 return SplineTaperPro
