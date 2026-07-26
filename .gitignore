@@ -1,0 +1,19 @@
+# Fusion cache
+.cache/
+*.db
+*.tmp
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temp files
+*.log
+*.bak

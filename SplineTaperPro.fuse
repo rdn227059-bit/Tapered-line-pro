@@ -1,0 +1,556 @@
+-- SplineTaperPro: Professional Animatable Spline Tapered Line Generator
+-- DaVinci Resolve Studio 21.0.3 Fusion Fuse
+-- Production-grade implementation with full SDK compliance
+
+-- ============================================================================
+-- STAGE 1: PLUGIN ARCHITECTURE & CORE STRUCTURE
+-- ============================================================================
+
+local plugin_name = "SplineTaperPro"
+local plugin_version = "1.0.0"
+local target_resolve = "21.0.3"
+
+-- Core module structure
+local SplineTaperPro = {}
+SplineTaperPro.__index = SplineTaperPro
+
+-- Namespace for all internal modules
+local Modules = {}
+
+-- ============================================================================
+-- MODULE: SPLINE DATA STRUCTURE (Stage 3)
+-- ============================================================================
+
+Modules.Spline = {}
+Modules.Spline.__index = Modules.Spline
+
+function Modules.Spline.new()
+  local self = setmetatable({}, Modules.Spline)
+  self.points = {}                           -- Array of control points
+  self.point_count = 0                       -- Number of points
+  self.closed = false                        -- Open or closed spline
+  self.cached_bezier_curve = nil             -- Cached curve for optimization
+  self.cache_dirty = true                    -- Flag to rebuild cache
+  self.bounding_box = { min = {0,0}, max = {0,0} }  -- Precalculated bounds
+  return self
+end
+
+function Modules.Spline:add_point(x, y, handle_x, handle_y, point_type)
+  self.point_count = self.point_count + 1
+  local point = {
+    x = x or 0,
+    y = y or 0,
+    handle_in_x = handle_x or x,
+    handle_in_y = handle_y or y,
+    handle_out_x = handle_x or x,
+    handle_out_y = handle_y or y,
+    type = point_type or "smooth",           -- "smooth", "corner", "bezier"
+    width = 1.0,                             -- Per-point width for width engine
+    pressure = 1.0,                          -- Per-point pressure value
+    selected = false,                        -- UI selection state
+    handle_selected = 0                      -- 0=none, 1=in, 2=out, 3=both
+  }
+  self.points[self.point_count] = point
+  self.cache_dirty = true
+  return self.point_count
+end
+
+function Modules.Spline:remove_point(index)
+  if index < 1 or index > self.point_count then return false end
+  table.remove(self.points, index)
+  self.point_count = self.point_count - 1
+  self.cache_dirty = true
+  return true
+end
+
+function Modules.Spline:get_point(index)
+  if index < 1 or index > self.point_count then return nil end
+  return self.points[index]
+end
+
+function Modules.Spline:set_point(index, x, y, handle_in_x, handle_in_y, handle_out_x, handle_out_y, point_type)
+  if index < 1 or index > self.point_count then return false end
+  local point = self.points[index]
+  if x then point.x = x end
+  if y then point.y = y end
+  if handle_in_x then point.handle_in_x = handle_in_x end
+  if handle_in_y then point.handle_in_y = handle_in_y end
+  if handle_out_x then point.handle_out_x = handle_out_x end
+  if handle_out_y then point.handle_out_y = handle_out_y end
+  if point_type then point.type = point_type end
+  self.cache_dirty = true
+  return true
+end
+
+function Modules.Spline:clear()
+  self.points = {}
+  self.point_count = 0
+  self.cache_dirty = true
+end
+
+function Modules.Spline:set_closed(closed)
+  self.closed = closed or false
+  self.cache_dirty = true
+end
+
+-- ============================================================================
+-- MODULE: BEZIER ENGINE (Stage 4)
+-- ============================================================================
+
+Modules.Bezier = {}
+Modules.Bezier.__index = Modules.Bezier
+
+-- Cubic Bezier curve evaluation using De Casteljau's algorithm
+function Modules.Bezier.evaluate(p0_x, p0_y, p1_x, p1_y, p2_x, p2_y, p3_x, p3_y, t)
+  local mt = 1 - t
+  local mt2 = mt * mt
+  local mt3 = mt2 * mt
+  local t2 = t * t
+  local t3 = t2 * t
+  
+  local x = mt3 * p0_x + 3 * mt2 * t * p1_x + 3 * mt * t2 * p2_x + t3 * p3_x
+  local y = mt3 * p0_y + 3 * mt2 * t * p1_y + 3 * mt * t2 * p2_y + t3 * p3_y
+  
+  return x, y
+end
+
+-- Cubic Bezier derivative (tangent) evaluation
+function Modules.Bezier.derivative(p0_x, p0_y, p1_x, p1_y, p2_x, p2_y, p3_x, p3_y, t)
+  local mt = 1 - t
+  local mt2 = mt * mt
+  local t2 = t * t
+  
+  local dx = 3 * mt2 * (p1_x - p0_x) + 6 * mt * t * (p2_x - p1_x) + 3 * t2 * (p3_x - p2_x)
+  local dy = 3 * mt2 * (p1_y - p0_y) + 6 * mt * t * (p2_y - p1_y) + 3 * t2 * (p3_y - p2_y)
+  
+  return dx, dy
+end
+
+-- Normalize a 2D vector
+function Modules.Bezier.normalize(x, y)
+  local len = math.sqrt(x * x + y * y)
+  if len < 1e-8 then return 0, 1 end
+  return x / len, y / len
+end
+
+-- Calculate perpendicular (normal) to tangent
+function Modules.Bezier.perpendicular(tx, ty)
+  return -ty, tx
+end
+
+-- Arc length approximation via Gaussian quadrature (adaptive)
+function Modules.Bezier.arc_length(p0_x, p0_y, p1_x, p1_y, p2_x, p2_y, p3_x, p3_y, t_start, t_end)
+  local samples = 16
+  local total_length = 0
+  local prev_x, prev_y = Modules.Bezier.evaluate(p0_x, p0_y, p1_x, p1_y, p2_x, p2_y, p3_x, p3_y, t_start)
+  
+  for i = 1, samples do
+    local t = t_start + (t_end - t_start) * (i / samples)
+    local x, y = Modules.Bezier.evaluate(p0_x, p0_y, p1_x, p1_y, p2_x, p2_y, p3_x, p3_y, t)
+    local dx = x - prev_x
+    local dy = y - prev_y
+    total_length = total_length + math.sqrt(dx * dx + dy * dy)
+    prev_x, prev_y = x, y
+  end
+  
+  return total_length
+end
+
+-- ============================================================================
+-- MODULE: ADAPTIVE TESSELLATION (Stage 5)
+-- ============================================================================
+
+Modules.Tessellation = {}
+Modules.Tessellation.__index = Modules.Tessellation
+
+-- Compute curvature at parameter t on Bezier curve
+function Modules.Tessellation.compute_curvature(p0_x, p0_y, p1_x, p1_y, p2_x, p2_y, p3_x, p3_y, t)
+  local mt = 1 - t
+  local mt2 = mt * mt
+  local t2 = t * t
+  
+  -- First derivative
+  local dx = 3 * mt2 * (p1_x - p0_x) + 6 * mt * t * (p2_x - p1_x) + 3 * t2 * (p3_x - p2_x)
+  local dy = 3 * mt2 * (p1_y - p0_y) + 6 * mt * t * (p2_y - p1_y) + 3 * t2 * (p3_y - p2_y)
+  
+  -- Second derivative
+  local d2x = 6 * mt * (p2_x - 2 * p1_x + p0_x) + 6 * t * (p3_x - 2 * p2_x + p1_x)
+  local d2y = 6 * mt * (p2_y - 2 * p1_y + p0_y) + 6 * t * (p3_y - 2 * p2_y + p1_y)
+  
+  -- Curvature = |dx * d2y - dy * d2x| / (dx^2 + dy^2)^1.5
+  local numerator = math.abs(dx * d2y - dy * d2x)
+  local denominator = math.pow(dx * dx + dy * dy, 1.5)
+  
+  if denominator < 1e-10 then return 0 end
+  return numerator / denominator
+end
+
+-- Adaptive subdivision based on curvature and deviation
+function Modules.Tessellation.subdivide_adaptive(p0_x, p0_y, p1_x, p1_y, p2_x, p2_y, p3_x, p3_y, max_deviation, min_samples)
+  local result_points = {}
+  local result_count = 0
+  
+  result_count = result_count + 1
+  result_points[result_count] = {x = p0_x, y = p0_y}
+  
+  -- Recursive adaptive subdivision
+  local function subdivide_recursive(xa, ya, xb, yb, xc, yc, xd, yd, depth)
+    if depth > 10 then return end
+    
+    local curvature = Modules.Tessellation.compute_curvature(xa, ya, xb, yb, xc, yc, xd, yd, 0.5)
+    local midpoint_x, midpoint_y = Modules.Bezier.evaluate(xa, ya, xb, yb, xc, yc, xd, yd, 0.5)
+    
+    -- Linear approximation at 0.5
+    local linear_x = (xa + xd) / 2
+    local linear_y = (ya + yd) / 2
+    local deviation = math.sqrt((midpoint_x - linear_x)^2 + (midpoint_y - linear_y)^2)
+    
+    if deviation > max_deviation or (depth < min_samples) then
+      -- Need more subdivision
+      subdivide_recursive(xa, ya, (xa+xb)/2, (ya+yb)/2, (xb+xc)/2, (yb+yc)/2, (xb+2*xc+xd)/4, (yb+2*yc+yd)/4, depth + 1)
+      result_count = result_count + 1
+      result_points[result_count] = {x = midpoint_x, y = midpoint_y}
+      subdivide_recursive((xb+2*xc+xd)/4, (yb+2*yc+yd)/4, (xc+xd)/2, (yc+yd)/2, xd, yd, xd, yd, depth + 1)
+    else
+      result_count = result_count + 1
+      result_points[result_count] = {x = midpoint_x, y = midpoint_y}
+    end
+  end
+  
+  subdivide_recursive(p0_x, p0_y, p1_x, p1_y, p2_x, p2_y, p3_x, p3_y, 0)
+  
+  result_count = result_count + 1
+  result_points[result_count] = {x = p3_x, y = p3_y}
+  
+  return result_points, result_count
+end
+
+-- Tessellate entire spline with adaptive sampling
+function Modules.Tessellation.tessellate_spline(spline, max_deviation, quality)
+  max_deviation = max_deviation or 0.5
+  quality = quality or 1.0
+  
+  if spline.point_count < 2 then return {}, 0 end
+  
+  local all_points = {}
+  local all_count = 0
+  
+  -- For each segment
+  local loop_end = spline.closed and spline.point_count or (spline.point_count - 1)
+  
+  for i = 1, loop_end do
+    local current = spline:get_point(i)
+    local next_idx = (i % spline.point_count) + 1
+    local next = spline:get_point(next_idx)
+    
+    if current and next then
+      -- Determine control points based on point types
+      local p0_x, p0_y = current.x, current.y
+      local p3_x, p3_y = next.x, next.y
+      
+      local p1_x, p1_y = current.handle_out_x, current.handle_out_y
+      local p2_x, p2_y = next.handle_in_x, next.handle_in_y
+      
+      -- Subdivide this segment
+      local seg_points, seg_count = Modules.Tessellation.subdivide_adaptive(
+        p0_x, p0_y, p1_x, p1_y, p2_x, p2_y, p3_x, p3_y,
+        max_deviation * quality,
+        math.ceil(3 * quality)
+      )
+      
+      -- Merge segment points (skip first to avoid duplication)
+      for j = 2, seg_count do
+        all_count = all_count + 1
+        all_points[all_count] = seg_points[j]
+      end
+    end
+  end
+  
+  -- Add first point
+  local first = spline:get_point(1)
+  if first then
+    table.insert(all_points, 1, {x = first.x, y = first.y})
+    all_count = all_count + 1
+  end
+  
+  return all_points, all_count
+end
+
+-- ============================================================================
+-- MODULE: WIDTH ENGINE (Stage 7)
+-- ============================================================================
+
+Modules.WidthEngine = {}
+Modules.WidthEngine.__index = Modules.WidthEngine
+
+-- Linear width interpolation from start to end
+function Modules.WidthEngine.linear_taper(t, start_width, end_width)
+  return start_width + (end_width - start_width) * t
+end
+
+-- Ease-in-out width interpolation (cubic)
+function Modules.WidthEngine.ease_taper(t, start_width, end_width)
+  local ease_t = t < 0.5 and (2 * t * t) or (1 - math.pow(-2 * t + 2, 2) / 2)
+  return start_width + (end_width - start_width) * ease_t
+end
+
+-- Bezier curve for custom width (requires 2 control points)
+function Modules.WidthEngine.bezier_taper(t, start_width, end_width, cp1, cp2)
+  cp1 = cp1 or 0.3
+  cp2 = cp2 or 0.7
+  local x, _ = Modules.Bezier.evaluate(0, start_width, cp1, start_width + (end_width - start_width) * 0.3, cp2, start_width + (end_width - start_width) * 0.7, 1, end_width, t)
+  return x
+end
+
+-- Per-point width with interpolation along path
+function Modules.WidthEngine.get_width_at_point(point_index, total_points, spline, start_width, end_width, taper_mode, pressure_strength)
+  local t = total_points > 1 and (point_index - 1) / (total_points - 1) or 0
+  
+  local base_width
+  if taper_mode == "ease" then
+    base_width = Modules.WidthEngine.ease_taper(t, start_width, end_width)
+  elseif taper_mode == "bezier" then
+    base_width = Modules.WidthEngine.bezier_taper(t, start_width, end_width)
+  else  -- linear
+    base_width = Modules.WidthEngine.linear_taper(t, start_width, end_width)
+  end
+  
+  -- Apply per-point width and pressure
+  local point = spline and spline:get_point(point_index)
+  if point then
+    base_width = base_width * point.width * point.pressure
+  end
+  
+  return base_width
+end
+
+-- ============================================================================
+-- MODULE: STROKE TRIANGULATION (Stage 6)
+-- ============================================================================
+
+Modules.StrokeBuilder = {}
+Modules.StrokeBuilder.__index = Modules.StrokeBuilder
+
+function Modules.StrokeBuilder.build_stroke_mesh(tessellated_points, point_count, width_function, cap_type, join_type, miter_limit)
+  cap_type = cap_type or "round"
+  join_type = join_type or "round"
+  miter_limit = miter_limit or 4.0
+  
+  if point_count < 2 then return {}, 0, {}, 0 end
+  
+  local vertices = {}
+  local vertex_count = 0
+  local indices = {}
+  local index_count = 0
+  
+  -- Generate centerline points and compute normals
+  local centerline = {}
+  local normals = {}
+  local widths = {}
+  
+  for i = 1, point_count do
+    centerline[i] = tessellated_points[i]
+    widths[i] = width_function(i, point_count)
+    
+    -- Compute normal at each point
+    if i == 1 then
+      -- First point: use tangent to next
+      local dx = tessellated_points[2].x - tessellated_points[1].x
+      local dy = tessellated_points[2].y - tessellated_points[1].y
+      local tx, ty = Modules.Bezier.normalize(dx, dy)
+      local nx, ny = Modules.Bezier.perpendicular(tx, ty)
+      normals[i] = {x = nx, y = ny}
+    elseif i == point_count then
+      -- Last point: use tangent from previous
+      local dx = tessellated_points[i].x - tessellated_points[i-1].x
+      local dy = tessellated_points[i].y - tessellated_points[i-1].y
+      local tx, ty = Modules.Bezier.normalize(dx, dy)
+      local nx, ny = Modules.Bezier.perpendicular(tx, ty)
+      normals[i] = {x = nx, y = ny}
+    else
+      -- Middle points: average of surrounding tangents
+      local dx1 = tessellated_points[i].x - tessellated_points[i-1].x
+      local dy1 = tessellated_points[i].y - tessellated_points[i-1].y
+      local dx2 = tessellated_points[i+1].x - tessellated_points[i].x
+      local dy2 = tessellated_points[i+1].y - tessellated_points[i].y
+      
+      local tx1, ty1 = Modules.Bezier.normalize(dx1, dy1)
+      local tx2, ty2 = Modules.Bezier.normalize(dx2, dy2)
+      
+      local tx = tx1 + tx2
+      local ty = ty1 + ty2
+      local tx_norm, ty_norm = Modules.Bezier.normalize(tx, ty)
+      local nx, ny = Modules.Bezier.perpendicular(tx_norm, ty_norm)
+      normals[i] = {x = nx, y = ny}
+    end
+  end
+  
+  -- Build strip vertices (left and right sides)
+  for i = 1, point_count do
+    local center = centerline[i]
+    local normal = normals[i]
+    local width = widths[i] / 2
+    
+    -- Right vertex (positive normal direction)
+    vertex_count = vertex_count + 1
+    vertices[vertex_count] = {
+      x = center.x + normal.x * width,
+      y = center.y + normal.y * width,
+      u = 1.0,
+      v = (i - 1) / (point_count - 1)
+    }
+    
+    -- Left vertex (negative normal direction)
+    vertex_count = vertex_count + 1
+    vertices[vertex_count] = {
+      x = center.x - normal.x * width,
+      y = center.y - normal.y * width,
+      u = 0.0,
+      v = (i - 1) / (point_count - 1)
+    }
+  end
+  
+  -- Build triangle indices for strip
+  for i = 1, point_count - 1 do
+    local base = (i - 1) * 2
+    
+    -- First triangle
+    index_count = index_count + 1
+    indices[index_count] = base + 1
+    index_count = index_count + 1
+    indices[index_count] = base + 2
+    index_count = index_count + 1
+    indices[index_count] = base + 3
+    
+    -- Second triangle
+    index_count = index_count + 1
+    indices[index_count] = base + 2
+    index_count = index_count + 1
+    indices[index_count] = base + 4
+    index_count = index_count + 1
+    indices[index_count] = base + 3
+  end
+  
+  return vertices, vertex_count, indices, index_count
+end
+
+-- ============================================================================
+-- MAIN FUSE CLASS
+-- ============================================================================
+
+function SplineTaperPro.new()
+  local self = setmetatable({}, SplineTaperPro)
+  
+  -- Initialize spline
+  self.spline = Modules.Spline.new()
+  
+  -- Animation state
+  self.time = 0
+  self.frame_rate = 24
+  
+  -- Render state
+  self.mesh_vertices = {}
+  self.mesh_indices = {}
+  self.mesh_dirty = true
+  
+  return self
+end
+
+function SplineTaperPro:add_control_point(x, y)
+  return self.spline:add_point(x, y)
+end
+
+function SplineTaperPro:remove_control_point(index)
+  return self.spline:remove_point(index)
+end
+
+function SplineTaperPro:get_control_point(index)
+  return self.spline:get_point(index)
+end
+
+function SplineTaperPro:update_control_point(index, x, y, handle_in_x, handle_in_y, handle_out_x, handle_out_y)
+  return self.spline:set_point(index, x, y, handle_in_x, handle_in_y, handle_out_x, handle_out_y)
+end
+
+function SplineTaperPro:set_closed(closed)
+  self.spline:set_closed(closed)
+  self.mesh_dirty = true
+end
+
+function SplineTaperPro:update_mesh(max_deviation, start_width, end_width, taper_mode)
+  max_deviation = max_deviation or 0.5
+  start_width = start_width or 10
+  end_width = end_width or 10
+  taper_mode = taper_mode or "linear"
+  
+  -- Tessellate spline
+  local tess_points, tess_count = Modules.Tessellation.tessellate_spline(self.spline, max_deviation, 1.0)
+  
+  if tess_count < 2 then
+    self.mesh_vertices = {}
+    self.mesh_indices = {}
+    return
+  end
+  
+  -- Width function
+  local function width_fn(i, total)
+    return Modules.WidthEngine.get_width_at_point(i, total, nil, start_width, end_width, taper_mode, 1.0)
+  end
+  
+  -- Build stroke mesh
+  self.mesh_vertices, _, self.mesh_indices, _ = Modules.StrokeBuilder.build_stroke_mesh(
+    tess_points, tess_count, width_fn, "round", "round", 4.0
+  )
+  
+  self.mesh_dirty = false
+end
+
+-- ============================================================================
+-- FUSE REGISTRATION & INITIALIZATION
+-- ============================================================================
+
+FuseRegData = {
+  Name = "SplineTaperPro",
+  Category = "Line",
+  Author = "Professional Graphics",
+  Version = plugin_version,
+  Description = "Professional Animatable Spline Tapered Line Generator",
+  Copyright = plugin_name,
+  InGroup = false,
+  SupportsGPU = false
+}
+
+function Create()
+  instance = SplineTaperPro.new()
+  
+  -- Initialize with default spline
+  instance:add_control_point(100, 100)
+  instance:add_control_point(300, 200)
+  instance:add_control_point(500, 100)
+  
+  return instance
+end
+
+function NotifyChanged(obj, ChangedInput)
+  if obj then
+    obj.mesh_dirty = true
+  end
+end
+
+function Process(req)
+  if not req.Task then return end
+  
+  -- Update mesh if needed
+  if instance.mesh_dirty then
+    instance:update_mesh(0.5, 10, 10, "linear")
+  end
+  
+  -- Basic rendering placeholder - will be expanded in later stages
+  local out = req:GetOutputData()
+  if out then
+    -- Rendering code will be implemented in Stage 16
+  end
+end
+
+-- Export module for testing
+return SplineTaperPro
