@@ -435,6 +435,757 @@ function Modules.StrokeBuilder.build_stroke_mesh(tessellated_points, point_count
 end
 
 -- ============================================================================
+-- STAGE 2: INSPECTOR CONTROLS & PARAMETER SYSTEM
+-- ============================================================================
+
+Modules.Inspector = {}
+Modules.Inspector.__index = Modules.Inspector
+
+-- Control definition structures
+Modules.Inspector.ControlTypes = {
+  BUTTON = "button",
+  CHECKBOX = "checkbox",
+  COMBO = "combo",
+  SLIDER = "slider",
+  SCREW = "screw",
+  TEXT = "text",
+  COLOR = "color",
+  POINT = "point"
+}
+
+-- Parameter group definitions
+Modules.Inspector.ParameterGroups = {
+  GENERAL = "General",
+  SPLINE = "Spline",
+  WIDTH = "Width",
+  ANIMATION = "Animation",
+  STROKE = "Stroke",
+  ARROWHEADS = "Arrowheads",
+  GRADIENT = "Gradient",
+  NOISE = "Noise",
+  GLOW = "Glow",
+  DASH = "Dash",
+  REPEATERS = "Repeaters",
+  ADVANCED = "Advanced",
+  PERFORMANCE = "Performance",
+  ABOUT = "About"
+}
+
+function Modules.Inspector.create_parameter_list()
+  return {
+    -- ========== GENERAL GROUP ==========
+    {
+      name = "Enabled",
+      group = Modules.Inspector.ParameterGroups.GENERAL,
+      type = Modules.Inspector.ControlTypes.CHECKBOX,
+      label = "Enabled",
+      tooltip = "Enable/disable the line rendering",
+      default = true,
+      animatable = true
+    },
+    {
+      name = "Quality",
+      group = Modules.Inspector.ParameterGroups.GENERAL,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Quality",
+      tooltip = "Tessellation quality (1=fast, 10=high quality)",
+      min = 1,
+      max = 10,
+      default = 5,
+      animatable = false
+    },
+    {
+      name = "OutputAlpha",
+      group = Modules.Inspector.ParameterGroups.GENERAL,
+      type = Modules.Inspector.ControlTypes.CHECKBOX,
+      label = "Output Alpha",
+      tooltip = "Output alpha channel",
+      default = true,
+      animatable = false
+    },
+
+    -- ========== SPLINE GROUP ==========
+    {
+      name = "SplineClosed",
+      group = Modules.Inspector.ParameterGroups.SPLINE,
+      type = Modules.Inspector.ControlTypes.CHECKBOX,
+      label = "Closed Spline",
+      tooltip = "Connect last point to first point",
+      default = false,
+      animatable = false
+    },
+    {
+      name = "SplineType",
+      group = Modules.Inspector.ParameterGroups.SPLINE,
+      type = Modules.Inspector.ControlTypes.COMBO,
+      label = "Interpolation",
+      tooltip = "Spline interpolation type",
+      options = {"Bezier", "Linear", "Catmull-Rom"},
+      default = "Bezier",
+      animatable = false
+    },
+    {
+      name = "AutoSmooth",
+      group = Modules.Inspector.ParameterGroups.SPLINE,
+      type = Modules.Inspector.ControlTypes.CHECKBOX,
+      label = "Auto Smooth",
+      tooltip = "Automatically smooth handle angles",
+      default = true,
+      animatable = false
+    },
+    {
+      name = "HandleLength",
+      group = Modules.Inspector.ParameterGroups.SPLINE,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Handle Length",
+      tooltip = "Default handle length for new points",
+      min = 0,
+      max = 200,
+      default = 50,
+      animatable = false
+    },
+
+    -- ========== WIDTH GROUP ==========
+    {
+      name = "StartWidth",
+      group = Modules.Inspector.ParameterGroups.WIDTH,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Start Width",
+      tooltip = "Width at the beginning of the line",
+      min = 0.1,
+      max = 500,
+      default = 10,
+      animatable = true
+    },
+    {
+      name = "EndWidth",
+      group = Modules.Inspector.ParameterGroups.WIDTH,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "End Width",
+      tooltip = "Width at the end of the line",
+      min = 0.1,
+      max = 500,
+      default = 10,
+      animatable = true
+    },
+    {
+      name = "TaperMode",
+      group = Modules.Inspector.ParameterGroups.WIDTH,
+      type = Modules.Inspector.ControlTypes.COMBO,
+      label = "Taper Mode",
+      tooltip = "Width interpolation mode",
+      options = {"Linear", "Ease", "Bezier", "Custom"},
+      default = "Linear",
+      animatable = false
+    },
+    {
+      name = "WidthMultiplier",
+      group = Modules.Inspector.ParameterGroups.WIDTH,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Width Multiplier",
+      tooltip = "Overall width scale factor",
+      min = 0.1,
+      max = 5.0,
+      default = 1.0,
+      animatable = true
+    },
+    {
+      name = "WidthRandomness",
+      group = Modules.Inspector.ParameterGroups.WIDTH,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Width Randomness",
+      tooltip = "Random width variation",
+      min = 0,
+      max = 1.0,
+      default = 0,
+      animatable = true
+    },
+    {
+      name = "PressureStrength",
+      group = Modules.Inspector.ParameterGroups.WIDTH,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Pressure Strength",
+      tooltip = "Pressure effect intensity",
+      min = 0,
+      max = 1.0,
+      default = 0.5,
+      animatable = true
+    },
+    {
+      name = "PressureFalloff",
+      group = Modules.Inspector.ParameterGroups.WIDTH,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Pressure Falloff",
+      tooltip = "Pressure curve falloff",
+      min = 0.1,
+      max = 10.0,
+      default = 1.0,
+      animatable = true
+    },
+    {
+      name = "PressureSeed",
+      group = Modules.Inspector.ParameterGroups.WIDTH,
+      type = Modules.Inspector.ControlTypes.SCREW,
+      label = "Pressure Seed",
+      tooltip = "Random seed for pressure variation",
+      min = 0,
+      max = 65535,
+      default = 42,
+      animatable = false
+    },
+
+    -- ========== ANIMATION GROUP ==========
+    {
+      name = "TrimStart",
+      group = Modules.Inspector.ParameterGroups.ANIMATION,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Trim Start",
+      tooltip = "Start position of visible line (0-1)",
+      min = 0,
+      max = 1.0,
+      default = 0,
+      animatable = true
+    },
+    {
+      name = "TrimEnd",
+      group = Modules.Inspector.ParameterGroups.ANIMATION,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Trim End",
+      tooltip = "End position of visible line (0-1)",
+      min = 0,
+      max = 1.0,
+      default = 1.0,
+      animatable = true
+    },
+    {
+      name = "TrimOffset",
+      group = Modules.Inspector.ParameterGroups.ANIMATION,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Trim Offset",
+      tooltip = "Offset for trim range",
+      min = -1.0,
+      max = 1.0,
+      default = 0,
+      animatable = true
+    },
+    {
+      name = "GrowDirection",
+      group = Modules.Inspector.ParameterGroups.ANIMATION,
+      type = Modules.Inspector.ControlTypes.COMBO,
+      label = "Grow Direction",
+      tooltip = "Direction of line growth",
+      options = {"Forward", "Backward", "Center", "Both"},
+      default = "Forward",
+      animatable = false
+    },
+    {
+      name = "TrimReverse",
+      group = Modules.Inspector.ParameterGroups.ANIMATION,
+      type = Modules.Inspector.ControlTypes.CHECKBOX,
+      label = "Reverse",
+      tooltip = "Reverse the trim direction",
+      default = false,
+      animatable = true
+    },
+    {
+      name = "MotionBlur",
+      group = Modules.Inspector.ParameterGroups.ANIMATION,
+      type = Modules.Inspector.ControlTypes.CHECKBOX,
+      label = "Motion Blur",
+      tooltip = "Enable motion blur on animated lines",
+      default = false,
+      animatable = false
+    },
+
+    -- ========== STROKE GROUP ==========
+    {
+      name = "StrokeCapType",
+      group = Modules.Inspector.ParameterGroups.STROKE,
+      type = Modules.Inspector.ControlTypes.COMBO,
+      label = "Cap Type",
+      tooltip = "Line cap style",
+      options = {"Butt", "Round", "Square"},
+      default = "Round",
+      animatable = false
+    },
+    {
+      name = "StrokeJoinType",
+      group = Modules.Inspector.ParameterGroups.STROKE,
+      type = Modules.Inspector.ControlTypes.COMBO,
+      label = "Join Type",
+      tooltip = "Line join style",
+      options = {"Miter", "Round", "Bevel"},
+      default = "Round",
+      animatable = false
+    },
+    {
+      name = "MiterLimit",
+      group = Modules.Inspector.ParameterGroups.STROKE,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Miter Limit",
+      tooltip = "Miter join limit",
+      min = 1.0,
+      max = 10.0,
+      default = 4.0,
+      animatable = false
+    },
+    {
+      name = "LineOpacity",
+      group = Modules.Inspector.ParameterGroups.STROKE,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Opacity",
+      tooltip = "Line opacity (0-100%)",
+      min = 0,
+      max = 100,
+      default = 100,
+      animatable = true
+    },
+    {
+      name = "LineColor",
+      group = Modules.Inspector.ParameterGroups.STROKE,
+      type = Modules.Inspector.ControlTypes.COLOR,
+      label = "Color",
+      tooltip = "Solid line color",
+      default = {r = 1.0, g = 1.0, b = 1.0},
+      animatable = true
+    },
+
+    -- ========== ARROWHEADS GROUP ==========
+    {
+      name = "ArrowStart",
+      group = Modules.Inspector.ParameterGroups.ARROWHEADS,
+      type = Modules.Inspector.ControlTypes.COMBO,
+      label = "Start Arrow",
+      tooltip = "Arrow style at line start",
+      options = {"None", "Triangle", "Diamond", "Circle", "Technical", "Chevron"},
+      default = "None",
+      animatable = false
+    },
+    {
+      name = "ArrowEnd",
+      group = Modules.Inspector.ParameterGroups.ARROWHEADS,
+      type = Modules.Inspector.ControlTypes.COMBO,
+      label = "End Arrow",
+      tooltip = "Arrow style at line end",
+      options = {"None", "Triangle", "Diamond", "Circle", "Technical", "Chevron"},
+      default = "None",
+      animatable = false
+    },
+    {
+      name = "ArrowLength",
+      group = Modules.Inspector.ParameterGroups.ARROWHEADS,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Arrow Length",
+      tooltip = "Arrow size",
+      min = 5,
+      max = 200,
+      default = 30,
+      animatable = true
+    },
+    {
+      name = "ArrowWidth",
+      group = Modules.Inspector.ParameterGroups.ARROWHEADS,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Arrow Width",
+      tooltip = "Arrow width scale",
+      min = 0.5,
+      max = 3.0,
+      default = 1.0,
+      animatable = true
+    },
+    {
+      name = "ArrowInset",
+      group = Modules.Inspector.ParameterGroups.ARROWHEADS,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Arrow Inset",
+      tooltip = "Arrow inset from line end",
+      min = 0,
+      max = 100,
+      default = 0,
+      animatable = true
+    },
+    {
+      name = "ArrowFilled",
+      group = Modules.Inspector.ParameterGroups.ARROWHEADS,
+      type = Modules.Inspector.ControlTypes.CHECKBOX,
+      label = "Filled",
+      tooltip = "Filled or outline arrows",
+      default = true,
+      animatable = false
+    },
+
+    -- ========== GRADIENT GROUP ==========
+    {
+      name = "GradientType",
+      group = Modules.Inspector.ParameterGroups.GRADIENT,
+      type = Modules.Inspector.ControlTypes.COMBO,
+      label = "Type",
+      tooltip = "Gradient type",
+      options = {"Solid", "2-Color", "3-Color", "4-Color", "Rainbow"},
+      default = "Solid",
+      animatable = false
+    },
+    {
+      name = "GradientColorMode",
+      group = Modules.Inspector.ParameterGroups.GRADIENT,
+      type = Modules.Inspector.ControlTypes.COMBO,
+      label = "Color Mode",
+      tooltip = "RGB or HSV interpolation",
+      options = {"RGB", "HSV"},
+      default = "RGB",
+      animatable = false
+    },
+    {
+      name = "GradientDirection",
+      group = Modules.Inspector.ParameterGroups.GRADIENT,
+      type = Modules.Inspector.ControlTypes.COMBO,
+      label = "Direction",
+      tooltip = "Gradient direction",
+      options = {"Along Path", "Across Width", "Angle"},
+      default = "Along Path",
+      animatable = false
+    },
+    {
+      name = "GradientAngle",
+      group = Modules.Inspector.ParameterGroups.GRADIENT,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Angle",
+      tooltip = "Gradient angle in degrees",
+      min = 0,
+      max = 360,
+      default = 0,
+      animatable = true
+    },
+    {
+      name = "GradientOffset",
+      group = Modules.Inspector.ParameterGroups.GRADIENT,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Offset",
+      tooltip = "Gradient offset animation",
+      min = -1.0,
+      max = 1.0,
+      default = 0,
+      animatable = true
+    },
+
+    -- ========== NOISE GROUP ==========
+    {
+      name = "NoiseEnabled",
+      group = Modules.Inspector.ParameterGroups.NOISE,
+      type = Modules.Inspector.ControlTypes.CHECKBOX,
+      label = "Enabled",
+      tooltip = "Enable hand-drawn noise effect",
+      default = false,
+      animatable = false
+    },
+    {
+      name = "PositionJitter",
+      group = Modules.Inspector.ParameterGroups.NOISE,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Position Jitter",
+      tooltip = "Position noise amount",
+      min = 0,
+      max = 50,
+      default = 0,
+      animatable = true
+    },
+    {
+      name = "WidthJitter",
+      group = Modules.Inspector.ParameterGroups.NOISE,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Width Jitter",
+      tooltip = "Width noise amount",
+      min = 0,
+      max = 1.0,
+      default = 0,
+      animatable = true
+    },
+    {
+      name = "NoiseFrequency",
+      group = Modules.Inspector.ParameterGroups.NOISE,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Frequency",
+      tooltip = "Noise frequency",
+      min = 0.1,
+      max = 10.0,
+      default = 2.0,
+      animatable = true
+    },
+    {
+      name = "NoiseSeed",
+      group = Modules.Inspector.ParameterGroups.NOISE,
+      type = Modules.Inspector.ControlTypes.SCREW,
+      label = "Seed",
+      tooltip = "Random seed",
+      min = 0,
+      max = 65535,
+      default = 42,
+      animatable = false
+    },
+
+    -- ========== GLOW GROUP ==========
+    {
+      name = "GlowEnabled",
+      group = Modules.Inspector.ParameterGroups.GLOW,
+      type = Modules.Inspector.ControlTypes.CHECKBOX,
+      label = "Enabled",
+      tooltip = "Enable glow effect",
+      default = false,
+      animatable = false
+    },
+    {
+      name = "GlowSize",
+      group = Modules.Inspector.ParameterGroups.GLOW,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Size",
+      tooltip = "Glow blur radius",
+      min = 0,
+      max = 100,
+      default = 10,
+      animatable = true
+    },
+    {
+      name = "GlowIntensity",
+      group = Modules.Inspector.ParameterGroups.GLOW,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Intensity",
+      tooltip = "Glow intensity multiplier",
+      min = 0,
+      max = 3.0,
+      default = 1.0,
+      animatable = true
+    },
+    {
+      name = "GlowThreshold",
+      group = Modules.Inspector.ParameterGroups.GLOW,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Threshold",
+      tooltip = "Glow threshold",
+      min = 0,
+      max = 1.0,
+      default = 0.5,
+      animatable = true
+    },
+    {
+      name = "GlowColor",
+      group = Modules.Inspector.ParameterGroups.GLOW,
+      type = Modules.Inspector.ControlTypes.COLOR,
+      label = "Color",
+      tooltip = "Glow color",
+      default = {r = 1.0, g = 1.0, b = 1.0},
+      animatable = true
+    },
+
+    -- ========== DASH GROUP ==========
+    {
+      name = "DashEnabled",
+      group = Modules.Inspector.ParameterGroups.DASH,
+      type = Modules.Inspector.ControlTypes.CHECKBOX,
+      label = "Enabled",
+      tooltip = "Enable dashed line pattern",
+      default = false,
+      animatable = false
+    },
+    {
+      name = "DashLength",
+      group = Modules.Inspector.ParameterGroups.DASH,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Dash Length",
+      tooltip = "Length of each dash",
+      min = 1,
+      max = 200,
+      default = 20,
+      animatable = true
+    },
+    {
+      name = "GapLength",
+      group = Modules.Inspector.ParameterGroups.DASH,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Gap Length",
+      tooltip = "Length of gap between dashes",
+      min = 1,
+      max = 200,
+      default = 10,
+      animatable = true
+    },
+    {
+      name = "DashOffset",
+      group = Modules.Inspector.ParameterGroups.DASH,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Offset",
+      tooltip = "Dash pattern offset",
+      min = -200,
+      max = 200,
+      default = 0,
+      animatable = true
+    },
+    {
+      name = "RoundedDash",
+      group = Modules.Inspector.ParameterGroups.DASH,
+      type = Modules.Inspector.ControlTypes.CHECKBOX,
+      label = "Rounded",
+      tooltip = "Round dash ends",
+      default = false,
+      animatable = false
+    },
+
+    -- ========== REPEATERS GROUP ==========
+    {
+      name = "RepeatCount",
+      group = Modules.Inspector.ParameterGroups.REPEATERS,
+      type = Modules.Inspector.ControlTypes.SCREW,
+      label = "Count",
+      tooltip = "Number of line repeats",
+      min = 1,
+      max = 50,
+      default = 1,
+      animatable = false
+    },
+    {
+      name = "RepeatMode",
+      group = Modules.Inspector.ParameterGroups.REPEATERS,
+      type = Modules.Inspector.ControlTypes.COMBO,
+      label = "Mode",
+      tooltip = "Repeat arrangement mode",
+      options = {"Linear", "Radial", "Mirror"},
+      default = "Linear",
+      animatable = false
+    },
+    {
+      name = "RepeatOffset",
+      group = Modules.Inspector.ParameterGroups.REPEATERS,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Offset",
+      tooltip = "Offset between repeats",
+      min = 0,
+      max = 500,
+      default = 50,
+      animatable = true
+    },
+    {
+      name = "RepeatScale",
+      group = Modules.Inspector.ParameterGroups.REPEATERS,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Scale",
+      tooltip = "Scale each repeat",
+      min = 0.1,
+      max = 3.0,
+      default = 1.0,
+      animatable = true
+    },
+    {
+      name = "RepeatRotation",
+      group = Modules.Inspector.ParameterGroups.REPEATERS,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Rotation",
+      tooltip = "Rotation between repeats in degrees",
+      min = 0,
+      max = 360,
+      default = 0,
+      animatable = true
+    },
+    {
+      name = "RepeatRandomness",
+      group = Modules.Inspector.ParameterGroups.REPEATERS,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Randomness",
+      tooltip = "Random variation in repeats",
+      min = 0,
+      max = 1.0,
+      default = 0,
+      animatable = false
+    },
+
+    -- ========== ADVANCED GROUP ==========
+    {
+      name = "AnimationMode",
+      group = Modules.Inspector.ParameterGroups.ADVANCED,
+      type = Modules.Inspector.ControlTypes.COMBO,
+      label = "Mode",
+      tooltip = "Advanced animation preset",
+      options = {"None", "Write-On", "Erase", "Draw Loop", "Bounce", "Elastic Reveal", "Sequential"},
+      default = "None",
+      animatable = false
+    },
+    {
+      name = "PulseAmount",
+      group = Modules.Inspector.ParameterGroups.ADVANCED,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Pulse Amount",
+      tooltip = "Width pulse effect strength",
+      min = 0,
+      max = 1.0,
+      default = 0,
+      animatable = true
+    },
+    {
+      name = "PulseFrequency",
+      group = Modules.Inspector.ParameterGroups.ADVANCED,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Pulse Frequency",
+      tooltip = "Pulse frequency in Hz",
+      min = 0.1,
+      max = 20.0,
+      default = 2.0,
+      animatable = false
+    },
+    {
+      name = "WaveWidth",
+      group = Modules.Inspector.ParameterGroups.ADVANCED,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Wave Width",
+      tooltip = "Wave effect amplitude",
+      min = 0,
+      max = 100,
+      default = 0,
+      animatable = true
+    },
+    {
+      name = "WaveFrequency",
+      group = Modules.Inspector.ParameterGroups.ADVANCED,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Wave Frequency",
+      tooltip = "Wave frequency along path",
+      min = 0.1,
+      max = 10.0,
+      default = 1.0,
+      animatable = false
+    },
+
+    -- ========== PERFORMANCE GROUP ==========
+    {
+      name = "CacheEnabled",
+      group = Modules.Inspector.ParameterGroups.PERFORMANCE,
+      type = Modules.Inspector.ControlTypes.CHECKBOX,
+      label = "Cache Enabled",
+      tooltip = "Enable tessellation caching",
+      default = true,
+      animatable = false
+    },
+    {
+      name = "MaxMemory",
+      group = Modules.Inspector.ParameterGroups.PERFORMANCE,
+      type = Modules.Inspector.ControlTypes.SLIDER,
+      label = "Max Memory (MB)",
+      tooltip = "Maximum memory for caching",
+      min = 10,
+      max = 1000,
+      default = 256,
+      animatable = false
+    }
+  }
+end
+
+function Modules.Inspector.get_parameter_by_name(param_list, name)
+  for _, param in ipairs(param_list) do
+    if param.name == name then
+      return param
+    end
+  end
+  return nil
+end
+
+-- ============================================================================
 -- MAIN FUSE CLASS
 -- ============================================================================
 
@@ -452,6 +1203,13 @@ function SplineTaperPro.new()
   self.mesh_vertices = {}
   self.mesh_indices = {}
   self.mesh_dirty = true
+  
+  -- Inspector parameters
+  self.parameters = {}
+  local param_list = Modules.Inspector.create_parameter_list()
+  for _, param in ipairs(param_list) do
+    self.parameters[param.name] = param.default
+  end
   
   return self
 end
@@ -477,11 +1235,25 @@ function SplineTaperPro:set_closed(closed)
   self.mesh_dirty = true
 end
 
-function SplineTaperPro:update_mesh(max_deviation, start_width, end_width, taper_mode)
-  max_deviation = max_deviation or 0.5
-  start_width = start_width or 10
-  end_width = end_width or 10
-  taper_mode = taper_mode or "linear"
+function SplineTaperPro:set_parameter(name, value)
+  self.parameters[name] = value
+  
+  -- Mark mesh dirty for relevant parameters
+  if name == "StartWidth" or name == "EndWidth" or name == "TaperMode" or
+     name == "WidthMultiplier" or name == "Quality" or name == "SplineClosed" then
+    self.mesh_dirty = true
+  end
+end
+
+function SplineTaperPro:get_parameter(name)
+  return self.parameters[name]
+end
+
+function SplineTaperPro:update_mesh(max_deviation)
+  max_deviation = max_deviation or (11 - self:get_parameter("Quality")) * 0.1
+  local start_width = self:get_parameter("StartWidth") * self:get_parameter("WidthMultiplier")
+  local end_width = self:get_parameter("EndWidth") * self:get_parameter("WidthMultiplier")
+  local taper_mode = self:get_parameter("TaperMode")
   
   -- Tessellate spline
   local tess_points, tess_count = Modules.Tessellation.tessellate_spline(self.spline, max_deviation, 1.0)
@@ -499,7 +1271,10 @@ function SplineTaperPro:update_mesh(max_deviation, start_width, end_width, taper
   
   -- Build stroke mesh
   self.mesh_vertices, _, self.mesh_indices, _ = Modules.StrokeBuilder.build_stroke_mesh(
-    tess_points, tess_count, width_fn, "round", "round", 4.0
+    tess_points, tess_count, width_fn, 
+    self:get_parameter("StrokeCapType"),
+    self:get_parameter("StrokeJoinType"),
+    self:get_parameter("MiterLimit")
   )
   
   self.mesh_dirty = false
@@ -542,7 +1317,7 @@ function Process(req)
   
   -- Update mesh if needed
   if instance.mesh_dirty then
-    instance:update_mesh(0.5, 10, 10, "linear")
+    instance:update_mesh(0.5)
   end
   
   -- Basic rendering placeholder - will be expanded in later stages
